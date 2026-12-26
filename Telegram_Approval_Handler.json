@@ -1,0 +1,154 @@
+{
+  "name": "Telegram_Approval_Handler",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "id": "t1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -600,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cq = $input.first().json.callback_query;\nif (!cq || !cq.data) {\n  throw new Error('Không nhận được callback_data từ Telegram');\n}\n\nconst allowedChatId = String($env.TELEGRAM_CHAT_ID || '').trim();\nconst actualChatId = String(cq.message?.chat?.id ?? cq.from?.id ?? '');\nif (allowedChatId && actualChatId !== allowedChatId) {\n  throw new Error(`Từ chối callback từ chat_id không được phép: ${actualChatId}`);\n}\n\nconst [action, ...idParts] = cq.data.split('_');\nconst taskId = idParts.join('_');\nif (action !== 'APPROVE' && action !== 'REJECT') {\n  throw new Error(`Callback action không hợp lệ: ${action}`);\n}\nif (!taskId) {\n  throw new Error(`Thiếu task_id trong callback_data: ${cq.data}`);\n}\n\nconst isApprove = action === 'APPROVE';\n\nreturn [{\n  json: {\n    callback_query_id: cq.id,\n    chat_id: cq.message?.chat?.id,\n    message_id: cq.message?.message_id,\n    task_id: taskId,\n    status: isApprove ? 'PENDING' : 'REJECTED',\n    note: isApprove ? 'Đã duyệt qua Telegram' : 'Đã bỏ qua qua Telegram',\n    label: isApprove ? '✅ Đã duyệt (chuyển sang PENDING)' : '❌ Đã bỏ qua (REJECTED)',\n    updated_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "t1b2c3d4-0002-4000-8000-000000000002",
+      "name": "Parse Callback Action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -360,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "callback",
+        "queryId": "={{ $json.callback_query_id }}",
+        "additionalFields": {
+          "text": "={{ $json.label }}"
+        }
+      },
+      "id": "t1b2c3d4-0004-4000-8000-000000000004",
+      "name": "Telegram: Answer Callback",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -100,
+        160
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Ideas",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "task_id": "={{ $json.task_id }}",
+            "status": "={{ $json.status }}",
+            "note": "={{ $json.note }}",
+            "updated_at": "={{ $json.updated_at }}"
+          },
+          "matchingColumns": [
+            "task_id"
+          ]
+        },
+        "options": {}
+      },
+      "id": "t1b2c3d4-0003-4000-8000-000000000003",
+      "name": "Google Sheets: Update Status",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -100,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "editMessageText",
+        "chatId": "={{ $('Parse Callback Action').first().json.chat_id }}",
+        "messageId": "={{ $('Parse Callback Action').first().json.message_id }}",
+        "text": "={{ $('Parse Callback Action').first().json.label }}\n• Mã: {{ $('Parse Callback Action').first().json.task_id }}\n• Cập nhật lúc: {{ $('Parse Callback Action').first().json.updated_at }}",
+        "additionalFields": {}
+      },
+      "id": "t1b2c3d4-0005-4000-8000-000000000005",
+      "name": "Telegram: Edit Message Text",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        160,
+        380
+      ],
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Parse Callback Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Callback Action": {
+      "main": [
+        [
+          {
+            "node": "Telegram: Answer Callback",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Google Sheets: Update Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets: Update Status": {
+      "main": [
+        [
+          {
+            "node": "Telegram: Edit Message Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1",
+  "meta": {
+    "instanceId": "local-docker-n8n"
+  }
+}

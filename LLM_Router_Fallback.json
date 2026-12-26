@@ -1,0 +1,442 @@
+{
+  "name": "LLM_Router_Fallback",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "a1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        -600,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\n\nconst MODEL_TIERS = {\n  lite: [\n    'gemini-3.1-flash-lite',\n    'gemini-3.5-flash-lite',\n    'gemma-4-31b-it',\n    'gemma-4-26b-a4b-it'\n  ],\n  editor: [\n    'gemini-3.6-flash',\n    'gemini-3.8-flash',\n    'gemini-4-hydrogen',\n    'gemini-helium',\n    'gemini-3-flash',\n    'gemini-3.5-flash-lite',\n    'gemma-4-31b-it',\n    'gemma-4-26b-a4b-it'\n  ],\n  backup: [\n    'gemma-4-31b-it',\n    'gemma-4-26b-a4b-it'\n  ]\n};\n\nconst rawQueue = MODEL_TIERS[input.tier] || MODEL_TIERS.lite;\nconst promptLen = String(input.user_prompt || '').length + String(input.system_prompt || '').length;\n// Lọc bỏ Gemma nếu prompt quá dài (> 25k ký tự ~ TPM 16K)\nconst queue = rawQueue.filter(m => !(m.startsWith('gemma') && promptLen > 25000));\nconst finalQueue = queue.length > 0 ? queue : rawQueue;\n\nreturn [{\n  json: {\n    task_id: input.task_id || `task_${Date.now()}`,\n    tier: input.tier || 'lite',\n    system_prompt: input.system_prompt || '',\n    user_prompt: input.user_prompt || '',\n    required_keys: input.required_keys || ['main_post', 'affiliate_reply'],\n    model_queue: finalQueue,\n    model_index: 0,\n    current_model: finalQueue[0],\n    error_log: []\n  }\n}];"
+      },
+      "id": "a1b2c3d4-0002-4000-8000-000000000002",
+      "name": "Init Model Queue",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -380,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $json.current_model }}:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  contents: [{ parts: [{ text: ($json.system_prompt ? $json.system_prompt + '\\n\\n' : '') + $json.user_prompt }] }],\n  generationConfig: $json.current_model.startsWith('gemma')\n    ? { temperature: 0.4 }\n    : { temperature: 0.4, responseMimeType: 'application/json' }\n}) }}",
+        "options": {
+          "timeout": 45000
+        }
+      },
+      "id": "a1b2c3d4-0003-4000-8000-000000000003",
+      "name": "HTTP Request: Call Gemini API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -120,
+        300
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ Array.isArray($json.candidates) && $json.candidates.length > 0 }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "OK"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ (() => { const code = Number($json.error?.code || $json.error?.httpCode || $json.statusCode || 0); const status = String($json.error?.status || $json.error?.code || '').toUpperCase(); const msg = String($json.error?.message || $json.message || '').toLowerCase(); return [404, 429, 500, 502, 503, 504].includes(code) || ['RESOURCE_EXHAUSTED', 'UNAVAILABLE', 'NOT_FOUND', 'DEADLINE_EXCEEDED', 'ETIMEDOUT', 'ECONNRESET', 'ECONNABORTED'].includes(status) || /high demand|service unavailable|overloaded|quota|rate limit|timeout|not found/.test(msg); })() }}",
+                    "rightValue": true,
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Fallback Error"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "a1b2c3d4-0004-4000-8000-000000000004",
+      "name": "Switch: Route HTTP Status",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        140,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const initState = $('Init Model Queue').first().json;\nconst waitNode = $('Wait: Backoff 2s');\nconst prevState = (waitNode.isExecuted && waitNode.last()?.json?.model_index !== undefined)\n  ? waitNode.last().json\n  : initState;\n\nconst errItem = $input.first().json;\nconst currentIndex = typeof prevState.model_index === 'number' ? prevState.model_index : 0;\nconst currentModel = initState.model_queue[currentIndex] || prevState.current_model || 'unknown';\nconst nextIndex = currentIndex + 1;\nconst nextModel = initState.model_queue[nextIndex] || null;\n\nconst reason = errItem.validation_error || errItem.error?.message || errItem.message || errItem.error?.status || 'UNKNOWN';\nconst code = errItem.alert_type || errItem.error?.code || errItem.error?.httpCode || errItem.statusCode || 'UNKNOWN';\n\nconst errorLog = [\n  ...(prevState.error_log || []),\n  {\n    model: currentModel,\n    code,\n    reason: String(reason).slice(0, 160),\n    time: new Date().toISOString()\n  }\n];\n\nconst hasNext = nextIndex < initState.model_queue.length && Boolean(nextModel);\n\nreturn [{\n  json: {\n    ...initState,\n    model_index: nextIndex,\n    current_model: nextModel,\n    used_model: currentModel,\n    has_next: hasNext,\n    error_log: errorLog,\n    alert_type: hasNext ? null : 'ALL_MODELS_EXHAUSTED'\n  }\n}];"
+      },
+      "id": "a1b2c3d4-0005-4000-8000-000000000005",
+      "name": "Advance Fallback Index",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.has_next }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0006-4000-8000-000000000006",
+      "name": "IF: Has Next Model?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        640,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 2,
+        "unit": "seconds"
+      },
+      "id": "a1b2c3d4-0007-4000-8000-000000000007",
+      "name": "Wait: Backoff 2s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        640,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const initState = $('Init Model Queue').first().json;\nconst waitNode = $('Wait: Backoff 2s');\nconst currentState = (waitNode.isExecuted && waitNode.last()?.json?.current_model)\n  ? waitNode.last().json\n  : initState;\n\nconst rawText = $input.first().json?.candidates?.[0]?.content?.parts?.[0]?.text || '';\n\nlet cleaned = rawText\n  .replace(/^```json\\s*/i, '')\n  .replace(/^```\\s*/i, '')\n  .replace(/```\\s*$/i, '')\n  .trim();\n\n// Nếu model (đặc biệt là Gemma) chèn thêm chữ giải thích ngoài JSON, trích xuất block JSON đầu tiên\nif (cleaned && !cleaned.startsWith('{') && !cleaned.startsWith('[')) {\n  const objMatch = cleaned.match(/\\{[\\s\\S]*\\}/);\n  const arrMatch = cleaned.match(/\\[[\\s\\S]*\\]/);\n  if (objMatch) cleaned = objMatch[0];\n  else if (arrMatch) cleaned = arrMatch[0];\n}\n\nlet parsed = null;\nlet valid = false;\nlet reason = '';\n\ntry {\n  parsed = JSON.parse(cleaned);\n  const missingKeys = (initState.required_keys || []).filter(k => !(k in parsed) || parsed[k] === '' || parsed[k] == null);\n  if (missingKeys.length > 0) {\n    reason = `Thiếu field bắt buộc: ${missingKeys.join(', ')}`;\n  } else {\n    valid = true;\n  }\n} catch (e) {\n  reason = `Lỗi parse JSON: ${e.message}`;\n}\n\nreturn [{\n  json: {\n    task_id: initState.task_id,\n    used_model: currentState.current_model,\n    json_valid: valid,\n    validation_error: reason,\n    alert_type: valid ? null : 'BAD_JSON_OUTPUT',\n    data: parsed,\n    raw_preview: cleaned.slice(0, 300),\n    error_log: currentState.error_log || []\n  }\n}];"
+      },
+      "id": "a1b2c3d4-0008-4000-8000-000000000008",
+      "name": "Clean & Validate JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.json_valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0009-4000-8000-000000000009",
+      "name": "IF: JSON Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        640,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "set-1",
+              "name": "task_id",
+              "value": "={{ $json.task_id }}",
+              "type": "string"
+            },
+            {
+              "id": "set-2",
+              "name": "used_model",
+              "value": "={{ $json.used_model }}",
+              "type": "string"
+            },
+            {
+              "id": "set-3",
+              "name": "data",
+              "value": "={{ $json.data }}",
+              "type": "object"
+            },
+            {
+              "id": "set-4",
+              "name": "status",
+              "value": "success",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0010-4000-8000-000000000010",
+      "name": "Return Final Output",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        920,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ ('🚨 [n8n LLM Router Alert]\\n• Task ID: ' + ($json.task_id || $('Init Model Queue').first().json.task_id || 'N/A') + '\\n• Trạng thái: ' + ($json.alert_type || 'FATAL_API_ERROR') + '\\n• Model cuối: ' + ($json.used_model || $json.current_model || 'N/A') + '\\n• Chi tiết: ' + ($json.validation_error || $json.error?.message || JSON.stringify($json.error_log || $json))).slice(0, 3500) }}",
+        "additionalFields": {}
+      },
+      "id": "a1b2c3d4-0011-4000-8000-000000000011",
+      "name": "Telegram: Alert Error",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        920,
+        360
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const initState = $('Init Model Queue').first().json;\nconst errLog = $('Advance Fallback Index').isExecuted ? ($('Advance Fallback Index').last().json.error_log || []) : [];\n\nreturn [{\n  json: {\n    task_id: initState.task_id,\n    used_model: errLog.length > 0 ? errLog[errLog.length - 1].model : initState.current_model,\n    data: null,\n    status: 'error',\n    error_log: errLog\n  }\n}];"
+      },
+      "id": "a1b2c3d4-0012-4000-8000-000000000012",
+      "name": "Return Error Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        360
+      ]
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Init Model Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Init Model Queue": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request: Call Gemini API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request: Call Gemini API": {
+      "main": [
+        [
+          {
+            "node": "Switch: Route HTTP Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Switch: Route HTTP Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch: Route HTTP Status": {
+      "main": [
+        [
+          {
+            "node": "Clean & Validate JSON",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Advance Fallback Index",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram: Alert Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Advance Fallback Index": {
+      "main": [
+        [
+          {
+            "node": "IF: Has Next Model?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Has Next Model?": {
+      "main": [
+        [
+          {
+            "node": "Wait: Backoff 2s",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram: Alert Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait: Backoff 2s": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request: Call Gemini API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean & Validate JSON": {
+      "main": [
+        [
+          {
+            "node": "IF: JSON Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: JSON Valid?": {
+      "main": [
+        [
+          {
+            "node": "Return Final Output",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Advance Fallback Index",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram: Alert Error": {
+      "main": [
+        [
+          {
+            "node": "Return Error Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1",
+  "meta": {
+    "instanceId": "local-docker-n8n"
+  }
+}

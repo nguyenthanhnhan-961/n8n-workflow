@@ -1,0 +1,528 @@
+{
+  "name": "Research_Gemma_Telegram_Notify",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      },
+      "id": "r1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Schedule Trigger (8h)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1320,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://hnrss.org/frontpage?points=100"
+      },
+      "id": "r1b2c3d4-0002-4000-8000-000000000002",
+      "name": "RSS Read: HN Hot (100+ pts)",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.1,
+      "position": [
+        -1080,
+        180
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "https://www.theverge.com/rss/index.xml"
+      },
+      "id": "r1b2c3d4-0002-4000-8000-000000000003",
+      "name": "RSS Read: The Verge Tech",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.1,
+      "position": [
+        -1080,
+        420
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "append"
+      },
+      "id": "r1b2c3d4-0002-4000-8000-000000000004",
+      "name": "Merge Hot Feeds",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        -840,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all()\n  .filter(i => i.json && i.json.title && !i.json.error)\n  .slice(0, 18);\n\nif (items.length === 0) {\n  return [{\n    json: {\n      has_items: false,\n      item_count: 0,\n      digest: ''\n    }\n  }];\n}\n\nconst digest = items.map((item, idx) => {\n  const j = item.json;\n  const title = (j.title || '').trim();\n  const link = (j.link || '').trim();\n  const snippet = (j.contentSnippet || j.content || '')\n    .replace(/<[^>]+>/g, '')\n    .replace(/\\s+/g, ' ')\n    .trim()\n    .slice(0, 220);\n  return `${idx + 1}. ${title}\\n   Nguồn: ${link}\\n   Tóm tắt: ${snippet}`;\n}).join('\\n\\n');\n\nreturn [{\n  json: {\n    has_items: true,\n    item_count: items.length,\n    digest\n  }\n}];"
+      },
+      "id": "r1b2c3d4-0002-4000-8000-000000000005",
+      "name": "Digest Hot Topics",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -620,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.has_items }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "r1b2c3d4-0002-4000-8000-000000000006",
+      "name": "IF: Has News Items?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -400,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const digest = ($input.first().json.digest || '').slice(0, 12000);\nconst modelQueue = ['gemma-4-31b-it', 'gemma-4-26b-a4b-it'];\nconst maxRounds = 3;\n\nconst promptText = 'Bạn là người làm nội dung viral trên Threads Việt Nam (tệp độc giả: dân IT, văn phòng trẻ, người quan tâm AI & công nghệ).\\nDựa trên danh sách tin nóng dưới đây, hãy chọn lọc 3 ý tưởng dễ gây chú ý, kích thích bình luận/tranh luận và dễ lồng ghép affiliate tự nhiên nhất (ưu tiên: AI tools, năng suất làm việc, chuyện nghề/lương thưởng/áp lực IT, thiết bị desk setup, sách/khóa học). BỎ QUA các tin kỹ thuật quá sâu hoặc khô khan.\\nCHỈ trả về một JSON array thuần (không markdown, không giải thích), mỗi phần tử gồm:\\n- topic: Tiêu đề giật tít tự nhiên kiểu Threads (ngắn gọn, khơi gợi tò mò)\\n- notes: Góc khai thác để kéo comment (đặt câu hỏi, quan điểm trái chiều, hoặc mẹo ngắn dưới 250 ký tự)\\n- affiliate_suggestion: Gợi ý cụ thể món đồ/công cụ/sách/khóa học nên gắn link ở phần reply\\n\\nDanh sách tin nóng:\\n' + digest;\n\nreturn [{\n  json: {\n    model_queue: modelQueue,\n    max_rounds: maxRounds,\n    max_attempts: modelQueue.length * maxRounds,\n    attempt_index: 0,\n    round: 1,\n    current_model: modelQueue[0],\n    wait_seconds: 0,\n    prompt_text: promptText,\n    error_log: []\n  }\n}];"
+      },
+      "id": "r1b2c3d4-0003-4000-8000-000000000001",
+      "name": "Init Gemma Retry Queue",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -160,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $json.current_model }}:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  contents: [{\n    parts: [{\n      text: $json.prompt_text\n    }]\n  }],\n  generationConfig: {\n    temperature: 0.6\n  }\n}) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "r1b2c3d4-0003-4000-8000-000000000003",
+      "name": "HTTP Request: Gemma 4 Summarize",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        80,
+        260
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Array.isArray($json.candidates) && $json.candidates.length > 0 }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "r1b2c3d4-0003-4000-8000-000000000004",
+      "name": "IF: Gemma Success?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        320,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const initState = $('Init Gemma Retry Queue').first().json;\nconst waitNode = $('Wait: Gemma Backoff');\nconst prevState = (waitNode.isExecuted && waitNode.last()?.json?.attempt_index !== undefined)\n  ? waitNode.last().json\n  : initState;\n\nconst errItem = $input.first().json;\nconst code = Number(errItem.error?.code || errItem.error?.httpCode || errItem.statusCode || 0);\nconst status = String(errItem.error?.status || errItem.error?.code || '').toUpperCase();\nconst msg = String(errItem.error?.message || errItem.message || '').toLowerCase();\n\n// Chỉ xoay vòng khi lỗi quá tải / Service unavailable / quota / timeout tạm thời\nconst isRetryable = [429, 500, 502, 503, 504].includes(code)\n  || ['UNAVAILABLE', 'RESOURCE_EXHAUSTED', 'DEADLINE_EXCEEDED', 'ETIMEDOUT', 'ECONNRESET', 'ECONNABORTED'].includes(status)\n  || /service unavailable|high demand|overloaded|unavailable|quota|rate limit|timeout/.test(msg);\n\nconst attemptIndex = typeof prevState.attempt_index === 'number' ? prevState.attempt_index : 0;\nconst currentModel = initState.model_queue[attemptIndex % initState.model_queue.length];\nconst nextAttempt = attemptIndex + 1;\nconst shouldRetry = isRetryable && nextAttempt < initState.max_attempts;\n\nconst nextModel = initState.model_queue[nextAttempt % initState.model_queue.length];\nconst nextRound = Math.floor(nextAttempt / initState.model_queue.length) + 1;\n\n// Đổi sang model còn lại trong cùng vòng: chờ 60s (1 phút)\n// Bắt đầu vòng mới (quay lại gemma-4-31b-it): chờ 300s (5 phút)\n// Tổng thời gian chờ tối đa 3 vòng (6 lần gọi): 60 + 300 + 60 + 300 + 60 = 780s (13 phút < 30 phút)\nconst waitSeconds = (nextAttempt % initState.model_queue.length === 0) ? 300 : 60;\n\nconst errorLog = [\n  ...(prevState.error_log || []),\n  {\n    round: Math.floor(attemptIndex / initState.model_queue.length) + 1,\n    model: currentModel,\n    code: code || status || 'UNKNOWN',\n    message: String(errItem.error?.message || errItem.message || '').slice(0, 160),\n    time: new Date().toISOString()\n  }\n];\n\nreturn [{\n  json: {\n    ...initState,\n    attempt_index: nextAttempt,\n    round: nextRound,\n    current_model: nextModel,\n    wait_seconds: waitSeconds,\n    should_retry: shouldRetry,\n    error_log: errorLog,\n    stop_reason: shouldRetry ? null : (isRetryable ? 'EXHAUSTED_3_ROUNDS' : 'NON_RETRYABLE_ERROR')\n  }\n}];"
+      },
+      "id": "r1b2c3d4-0003-4000-8000-000000000005",
+      "name": "Advance Gemma Retry",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        560,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.should_retry }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "r1b2c3d4-0003-4000-8000-000000000006",
+      "name": "IF: Should Retry Gemma?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        800,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "amount": "={{ $json.wait_seconds }}",
+        "unit": "seconds"
+      },
+      "id": "r1b2c3d4-0003-4000-8000-000000000007",
+      "name": "Wait: Gemma Backoff",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        800,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ ('⚠️ [Research Workflow Alert]\\n• Trạng thái: ' + ($json.stop_reason || 'NO_RSS_ITEMS') + '\\n• Chi tiết: ' + ($json.error_log ? JSON.stringify($json.error_log) : 'Không lấy được tin nóng từ RSS (HN / The Verge).')).slice(0, 3500) }}",
+        "additionalFields": {}
+      },
+      "id": "r1b2c3d4-0003-4000-8000-000000000008",
+      "name": "Telegram: Alert Research Failed",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1040,
+        520
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const initState = $('Init Gemma Retry Queue').first().json;\nconst waitNode = $('Wait: Gemma Backoff');\nconst currentState = (waitNode.isExecuted && waitNode.last()?.json?.current_model)\n  ? waitNode.last().json\n  : initState;\n\nconst rawText = $input.first().json?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';\n\nlet cleaned = rawText\n  .replace(/^```json\\s*/i, '')\n  .replace(/^```\\s*/i, '')\n  .replace(/```\\s*$/i, '')\n  .trim();\n\n// Trích xuất JSON array kể cả khi Gemma chèn lời dẫn trước/sau\nif (!cleaned.startsWith('[')) {\n  const arrMatch = cleaned.match(/\\[[\\s\\S]*\\]/);\n  if (arrMatch) cleaned = arrMatch[0];\n}\n\nlet ideas = [];\ntry {\n  ideas = JSON.parse(cleaned);\n  if (!Array.isArray(ideas)) ideas = [ideas];\n} catch (e) {\n  throw new Error(`Gemma trả JSON không hợp lệ: ${e.message} | Preview: ${cleaned.slice(0, 200)}`);\n}\n\nconst now = new Date();\nconst dateTag = now.toISOString().slice(0, 10).replace(/-/g, '');\nconst timeTag = now.toISOString().slice(11, 16).replace(/:/g, '');\nconst usedModel = currentState.current_model || 'gemma-4-31b-it';\n\nreturn ideas.slice(0, 5).map((item, idx) => ({\n  json: {\n    task_id: `RES_${dateTag}_${timeTag}_${String(idx + 1).padStart(2, '0')}`,\n    topic: item.topic || 'Chưa có tiêu đề',\n    notes: [item.notes || '', item.affiliate_suggestion ? `Gợi ý affiliate: ${item.affiliate_suggestion}` : ''].filter(Boolean).join(' | '),\n    affiliate_url: '',\n    status: 'WAITING_APPROVAL',\n    score: '',\n    topic_tag: '',\n    main_post: '',\n    affiliate_reply: '',\n    used_model: `research:rss-hn+verge | summary:${usedModel}`,\n    note: 'Chờ duyệt qua Telegram',\n    updated_at: now.toISOString()\n  }\n}));"
+      },
+      "id": "r1b2c3d4-0004-4000-8000-000000000004",
+      "name": "Parse & Expand Ideas",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        560,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Ideas",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": []
+        },
+        "options": {}
+      },
+      "id": "r1b2c3d4-0005-4000-8000-000000000005",
+      "name": "Google Sheets: Append Ideas",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        800,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "=🔥 [Ý tưởng hot cho Threads]\n• Mã: {{ $json.task_id }}\n• Hook: {{ $json.topic }}\n• Góc khai thác: {{ $json.notes }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "✅ Duyệt (PENDING)",
+                    "additionalFields": {
+                      "callback_data": "=APPROVE_{{ $json.task_id }}"
+                    }
+                  },
+                  {
+                    "text": "❌ Bỏ qua",
+                    "additionalFields": {
+                      "callback_data": "=REJECT_{{ $json.task_id }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {}
+      },
+      "id": "r1b2c3d4-0006-4000-8000-000000000006",
+      "name": "Telegram: Send Approval Card",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1040,
+        160
+      ],
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Schedule Trigger (8h)": {
+      "main": [
+        [
+          {
+            "node": "RSS Read: HN Hot (100+ pts)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "RSS Read: The Verge Tech",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "RSS Read: HN Hot (100+ pts)": {
+      "main": [
+        [
+          {
+            "node": "Merge Hot Feeds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "RSS Read: The Verge Tech": {
+      "main": [
+        [
+          {
+            "node": "Merge Hot Feeds",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Hot Feeds": {
+      "main": [
+        [
+          {
+            "node": "Digest Hot Topics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Digest Hot Topics": {
+      "main": [
+        [
+          {
+            "node": "IF: Has News Items?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Has News Items?": {
+      "main": [
+        [
+          {
+            "node": "Init Gemma Retry Queue",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram: Alert Research Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Init Gemma Retry Queue": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request: Gemma 4 Summarize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request: Gemma 4 Summarize": {
+      "main": [
+        [
+          {
+            "node": "IF: Gemma Success?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Advance Gemma Retry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Gemma Success?": {
+      "main": [
+        [
+          {
+            "node": "Parse & Expand Ideas",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Advance Gemma Retry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Advance Gemma Retry": {
+      "main": [
+        [
+          {
+            "node": "IF: Should Retry Gemma?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Should Retry Gemma?": {
+      "main": [
+        [
+          {
+            "node": "Wait: Gemma Backoff",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram: Alert Research Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait: Gemma Backoff": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request: Gemma 4 Summarize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & Expand Ideas": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets: Append Ideas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets: Append Ideas": {
+      "main": [
+        [
+          {
+            "node": "Telegram: Send Approval Card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1",
+  "meta": {
+    "instanceId": "local-docker-n8n"
+  }
+}

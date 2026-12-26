@@ -1,0 +1,523 @@
+{
+  "name": "Threads_Affiliate_Auto_Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9,16 * * *"
+            }
+          ]
+        }
+      },
+      "id": "p1b2c3d4-0001-4000-8000-000000000001",
+      "name": "Schedule Trigger (9h & 16h)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Ideas",
+          "mode": "name"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "status",
+              "lookupValue": "PENDING"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "p1b2c3d4-0002-4000-8000-000000000002",
+      "name": "Google Sheets: Read Pending Ideas",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "p1b2c3d4-0003-4000-8000-000000000003",
+      "name": "Loop Over Ideas (1x)",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -420,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const row = $input.first().json;\nconst taskId = row.task_id || `idea_${row.row_number || Date.now()}`;\n\nconst systemPrompt = `Bạn là biên tập viên nội dung kỹ thuật phần mềm cho độc giả Việt Nam trên Threads.\nNhiệm vụ: Chấm điểm ý tưởng theo thang 1-10 dựa trên độ thực tế, khả năng gợi mở thảo luận và mức độ tự nhiên khi gắn link affiliate (sách, khóa học, thiết bị dev).\nChỉ trả về JSON thuần gồm các key: score (số nguyên 1-10), reason (chuỗi ngắn), hook_draft (1 câu mở đầu thu hút), content_type (discussion | tip | review).`;\n\nconst userPrompt = `Chủ đề: ${row.topic || ''}\nGhi chú thêm: ${row.notes || ''}\nLink affiliate dự kiến: ${row.affiliate_url || 'Không có'}`;\n\nreturn [{\n  json: {\n    task_id: taskId,\n    row_number: row.row_number,\n    topic: row.topic || '',\n    notes: row.notes || '',\n    affiliate_url: row.affiliate_url || '',\n    tier: 'lite',\n    system_prompt: systemPrompt,\n    user_prompt: userPrompt,\n    required_keys: ['score', 'reason', 'hook_draft', 'content_type']\n  }\n}];"
+      },
+      "id": "p1b2c3d4-0004-4000-8000-000000000004",
+      "name": "Prepare Quality Gate Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -180,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "={{ $env.LLM_ROUTER_SUBWORKFLOW_ID }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "id": "p1b2c3d4-0005-4000-8000-000000000005",
+      "name": "Call LLM Router: Quality Gate",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        60,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.status === 'success' && $json.data !== null && $json.data !== undefined && $json.data.score !== undefined }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "p1b2c3d4-0014-4000-8000-000000000014",
+      "name": "IF: Gate LLM OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        280,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Number($json.data?.score || 0) }}",
+              "rightValue": 7,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "p1b2c3d4-0006-4000-8000-000000000006",
+      "name": "IF: Score >= 7?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        520,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const original = $('Prepare Quality Gate Payload').last().json;\nconst gateRes = $input.first().json;\nconst gateData = gateRes.data || {};\n\nconst systemPrompt = `Bạn là developer có kinh nghiệm viết bài chia sẻ thực chiến trên Threads Việt Nam.\nYêu cầu giọng văn: ngắn gọn, tự nhiên, thẳng vào vấn đề, không sáo rỗng, không dùng giọng văn AI.\nTách rõ 2 phần:\n- main_post: Bài chính (dưới 450 ký tự), chia sẻ mẹo/góc nhìn kỹ thuật hoặc đặt câu hỏi thảo luận. KHÔNG chèn link bán hàng vào bài chính.\n- affiliate_reply: Comment reply dưới bài chính (dưới 300 ký tự), lồng ghép link affiliate tự nhiên theo ngữ cảnh (nếu không có link thì viết 1 câu chốt gợi mở thảo luận).\nChỉ trả về JSON thuần gồm: main_post, affiliate_reply, topic_tag.`;\n\nconst userPrompt = `Chủ đề: ${original.topic}\nGhi chú: ${original.notes}\nLoại nội dung: ${gateData.content_type || 'discussion'}\nCâu mở gợi ý: ${gateData.hook_draft || ''}\nLink affiliate (chỉ đặt trong affiliate_reply): ${original.affiliate_url || 'Không có'}`;\n\nreturn [{\n  json: {\n    task_id: original.task_id,\n    row_number: original.row_number,\n    gate_score: gateData.score || 0,\n    gate_model: gateRes.used_model || 'unknown',\n    tier: 'editor',\n    system_prompt: systemPrompt,\n    user_prompt: userPrompt,\n    required_keys: ['main_post', 'affiliate_reply', 'topic_tag']\n  }\n}];"
+      },
+      "id": "p1b2c3d4-0007-4000-8000-000000000007",
+      "name": "Prepare Editor Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        760,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "={{ $env.LLM_ROUTER_SUBWORKFLOW_ID }}",
+          "mode": "id"
+        },
+        "options": {}
+      },
+      "id": "p1b2c3d4-0008-4000-8000-000000000008",
+      "name": "Call LLM Router: Editor",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        1000,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.status === 'success' && Boolean($json.data?.main_post) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "p1b2c3d4-0015-4000-8000-000000000015",
+      "name": "IF: Editor LLM OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1220,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const prep = $('Prepare Editor Payload').last().json;\nconst editorRes = $input.first().json;\nconst out = editorRes.data || {};\n\nreturn [{\n  json: {\n    task_id: prep.task_id,\n    status: 'READY_TO_POST',\n    score: prep.gate_score,\n    topic_tag: out.topic_tag || 'SoftwareEngineering',\n    main_post: (out.main_post || '').trim(),\n    affiliate_reply: (out.affiliate_reply || '').trim(),\n    used_model: `gate:${prep.gate_model} | editor:${editorRes.used_model || 'unknown'}`,\n    note: 'Passed Quality Gate',\n    updated_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "p1b2c3d4-0009-4000-8000-000000000009",
+      "name": "Format Threads Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Ideas",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [
+            "task_id"
+          ]
+        },
+        "options": {}
+      },
+      "id": "p1b2c3d4-0010-4000-8000-000000000010",
+      "name": "Google Sheets: Save Ready Post",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1700,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const original = $('Prepare Quality Gate Payload').last().json;\nconst gateRes = $input.first().json;\nconst gateData = gateRes.data || {};\n\nreturn [{\n  json: {\n    task_id: original.task_id,\n    status: 'REJECTED',\n    score: gateData.score || 0,\n    used_model: `gate:${gateRes.used_model || 'unknown'}`,\n    note: gateData.reason || 'Điểm thấp hơn 7',\n    updated_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "p1b2c3d4-0011-4000-8000-000000000011",
+      "name": "Prepare Rejected Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        760,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Ideas",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [
+            "task_id"
+          ]
+        },
+        "options": {}
+      },
+      "id": "p1b2c3d4-0012-4000-8000-000000000012",
+      "name": "Google Sheets: Log Rejected",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1000,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 12,
+        "unit": "seconds"
+      },
+      "id": "p1b2c3d4-0013-4000-8000-000000000013",
+      "name": "Wait: RPM Guard 12s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1940,
+        320
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger (9h & 16h)": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets: Read Pending Ideas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets: Read Pending Ideas": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Ideas (1x)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Ideas (1x)": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Prepare Quality Gate Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Quality Gate Payload": {
+      "main": [
+        [
+          {
+            "node": "Call LLM Router: Quality Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call LLM Router: Quality Gate": {
+      "main": [
+        [
+          {
+            "node": "IF: Gate LLM OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Gate LLM OK?": {
+      "main": [
+        [
+          {
+            "node": "IF: Score >= 7?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait: RPM Guard 12s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Score >= 7?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Editor Payload",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Rejected Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Editor Payload": {
+      "main": [
+        [
+          {
+            "node": "Call LLM Router: Editor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call LLM Router: Editor": {
+      "main": [
+        [
+          {
+            "node": "IF: Editor LLM OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Editor LLM OK?": {
+      "main": [
+        [
+          {
+            "node": "Format Threads Output",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait: RPM Guard 12s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Threads Output": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets: Save Ready Post",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets: Save Ready Post": {
+      "main": [
+        [
+          {
+            "node": "Wait: RPM Guard 12s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Rejected Log": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets: Log Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets: Log Rejected": {
+      "main": [
+        [
+          {
+            "node": "Wait: RPM Guard 12s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait: RPM Guard 12s": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Ideas (1x)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1",
+  "meta": {
+    "instanceId": "local-docker-n8n"
+  }
+}
