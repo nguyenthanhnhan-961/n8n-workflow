@@ -64,7 +64,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const items = $input.all()\n  .filter(i => i.json && i.json.title && !i.json.error)\n  .slice(0, 18);\n\nif (items.length === 0) {\n  return [{\n    json: {\n      has_items: false,\n      item_count: 0,\n      digest: ''\n    }\n  }];\n}\n\nconst digest = items.map((item, idx) => {\n  const j = item.json;\n  const title = (j.title || '').trim();\n  const link = (j.link || '').trim();\n  const snippet = (j.contentSnippet || j.content || '')\n    .replace(/<[^>]+>/g, '')\n    .replace(/\\s+/g, ' ')\n    .trim()\n    .slice(0, 220);\n  return `${idx + 1}. ${title}\\n   Nguồn: ${link}\\n   Tóm tắt: ${snippet}`;\n}).join('\\n\\n');\n\nreturn [{\n  json: {\n    has_items: true,\n    item_count: items.length,\n    digest\n  }\n}];"
+        "jsCode": "const items = $input.all()\n  .filter(i => i.json && i.json.title && !i.json.error)\n  .slice(0, 18);\n\nif (items.length === 0) {\n  return [{\n    json: {\n      has_items: false,\n      item_count: 0,\n      digest: ''\n    }\n  }];\n}\n\nconst digest = items.map((item, idx) => {\n  const j = item.json;\n  const title = String(j.title || '').trim();\n  const link = String(j.link || '').trim();\n  const snippet = String(j.contentSnippet || j.content || '')\n    .replace(/<[^>]+>/g, '')\n    .replace(/\\s+/g, ' ')\n    .trim()\n    .slice(0, 220);\n  return `${idx + 1}. ${title}\\n   Nguồn: ${link}\\n   Tóm tắt: ${snippet}`;\n}).join('\\n\\n');\n\nreturn [{\n  json: {\n    has_items: true,\n    item_count: items.length,\n    digest\n  }\n}];"
       },
       "id": "r1b2c3d4-0002-4000-8000-000000000005",
       "name": "Digest Hot Topics",
@@ -108,7 +108,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const digest = ($input.first().json.digest || '').slice(0, 12000);\nconst modelQueue = ['gemma-4-31b-it', 'gemma-4-26b-a4b-it'];\nconst maxRounds = 3;\n\nconst promptText = 'Bạn là người làm nội dung viral trên Threads Việt Nam (tệp độc giả: dân IT, văn phòng trẻ, người quan tâm AI & công nghệ).\\nDựa trên danh sách tin nóng dưới đây, hãy chọn lọc 3 ý tưởng dễ gây chú ý, kích thích bình luận/tranh luận và dễ lồng ghép affiliate tự nhiên nhất (ưu tiên: AI tools, năng suất làm việc, chuyện nghề/lương thưởng/áp lực IT, thiết bị desk setup, sách/khóa học). BỎ QUA các tin kỹ thuật quá sâu hoặc khô khan.\\nCHỈ trả về một JSON array thuần (không markdown, không giải thích), mỗi phần tử gồm:\\n- topic: Tiêu đề giật tít tự nhiên kiểu Threads (ngắn gọn, khơi gợi tò mò)\\n- notes: Góc khai thác để kéo comment (đặt câu hỏi, quan điểm trái chiều, hoặc mẹo ngắn dưới 250 ký tự)\\n- affiliate_suggestion: Gợi ý cụ thể món đồ/công cụ/sách/khóa học nên gắn link ở phần reply\\n\\nDanh sách tin nóng:\\n' + digest;\n\nreturn [{\n  json: {\n    model_queue: modelQueue,\n    max_rounds: maxRounds,\n    max_attempts: modelQueue.length * maxRounds,\n    attempt_index: 0,\n    round: 1,\n    current_model: modelQueue[0],\n    wait_seconds: 0,\n    prompt_text: promptText,\n    error_log: []\n  }\n}];"
+        "jsCode": "const digest = String($input.first().json.digest || '').slice(0, 12000);\nconst modelQueue = ['gemma-4-31b-it', 'gemma-4-26b-a4b-it'];\nconst maxRounds = 3;\nconst attemptsPerCycle = modelQueue.length * maxRounds;\n\nconst promptText =\n  'Bạn là người làm nội dung viral trên Threads Việt Nam (tệp độc giả: dân IT, văn phòng trẻ, người quan tâm AI & công nghệ).\\n' +\n  'Dựa trên danh sách tin nóng dưới đây, hãy chọn lọc 3 ý tưởng dễ gây chú ý, kích thích bình luận/tranh luận và dễ lồng ghép affiliate tự nhiên nhất (ưu tiên: AI tools, năng suất làm việc, chuyện nghề/lương thưởng/áp lực IT, thiết bị desk setup, sách/khóa học). BỎ QUA các tin kỹ thuật quá sâu hoặc khô khan.\\n' +\n  'CHỈ trả về một JSON array thuần (không markdown, không giải thích), mỗi phần tử gồm:\\n' +\n  '- topic: Tiêu đề giật tít tự nhiên kiểu Threads (ngắn gọn, khơi gợi tò mò)\\n' +\n  '- notes: Góc khai thác để kéo comment (đặt câu hỏi, quan điểm trái chiều, hoặc mẹo ngắn dưới 250 ký tự)\\n' +\n  '- affiliate_suggestion: Gợi ý cụ thể món đồ/công cụ/sách/khóa học nên gắn link ở phần reply\\n\\n' +\n  'Danh sách tin nóng:\\n' + digest;\n\nreturn [{\n  json: {\n    model_queue: modelQueue,\n    max_rounds: maxRounds,\n    attempts_per_cycle: attemptsPerCycle,\n    attempt_index: 0,\n    cycle: 1,\n    round: 1,\n    current_model: modelQueue[0],\n    wait_seconds: 0,\n    notify_telegram: false,\n    prompt_text: promptText,\n    error_log: []\n  }\n}];"
       },
       "id": "r1b2c3d4-0003-4000-8000-000000000001",
       "name": "Init Gemma Retry Queue",
@@ -175,7 +175,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const initState = $('Init Gemma Retry Queue').first().json;\nconst waitNode = $('Wait: Gemma Backoff');\nconst prevState = (waitNode.isExecuted && waitNode.last()?.json?.attempt_index !== undefined)\n  ? waitNode.last().json\n  : initState;\n\nconst errItem = $input.first().json;\nconst code = Number(errItem.error?.code || errItem.error?.httpCode || errItem.statusCode || 0);\nconst status = String(errItem.error?.status || errItem.error?.code || '').toUpperCase();\nconst msg = String(errItem.error?.message || errItem.message || '').toLowerCase();\n\n// Chỉ xoay vòng khi lỗi quá tải / Service unavailable / quota / timeout tạm thời\nconst isRetryable = [429, 500, 502, 503, 504].includes(code)\n  || ['UNAVAILABLE', 'RESOURCE_EXHAUSTED', 'DEADLINE_EXCEEDED', 'ETIMEDOUT', 'ECONNRESET', 'ECONNABORTED'].includes(status)\n  || /service unavailable|high demand|overloaded|unavailable|quota|rate limit|timeout/.test(msg);\n\nconst attemptIndex = typeof prevState.attempt_index === 'number' ? prevState.attempt_index : 0;\nconst currentModel = initState.model_queue[attemptIndex % initState.model_queue.length];\nconst nextAttempt = attemptIndex + 1;\nconst shouldRetry = isRetryable && nextAttempt < initState.max_attempts;\n\nconst nextModel = initState.model_queue[nextAttempt % initState.model_queue.length];\nconst nextRound = Math.floor(nextAttempt / initState.model_queue.length) + 1;\n\n// Đổi sang model còn lại trong cùng vòng: chờ 60s (1 phút)\n// Bắt đầu vòng mới (quay lại gemma-4-31b-it): chờ 300s (5 phút)\n// Tổng thời gian chờ tối đa 3 vòng (6 lần gọi): 60 + 300 + 60 + 300 + 60 = 780s (13 phút < 30 phút)\nconst waitSeconds = (nextAttempt % initState.model_queue.length === 0) ? 300 : 60;\n\nconst errorLog = [\n  ...(prevState.error_log || []),\n  {\n    round: Math.floor(attemptIndex / initState.model_queue.length) + 1,\n    model: currentModel,\n    code: code || status || 'UNKNOWN',\n    message: String(errItem.error?.message || errItem.message || '').slice(0, 160),\n    time: new Date().toISOString()\n  }\n];\n\nreturn [{\n  json: {\n    ...initState,\n    attempt_index: nextAttempt,\n    round: nextRound,\n    current_model: nextModel,\n    wait_seconds: waitSeconds,\n    should_retry: shouldRetry,\n    error_log: errorLog,\n    stop_reason: shouldRetry ? null : (isRetryable ? 'EXHAUSTED_3_ROUNDS' : 'NON_RETRYABLE_ERROR')\n  }\n}];"
+        "jsCode": "const initState = $('Init Gemma Retry Queue').first().json;\nlet prevState = initState;\ntry {\n  const waitNode = $('Wait: Gemma Backoff');\n  if (waitNode.isExecuted) {\n    const lastItem = waitNode.last();\n    if (lastItem?.json?.attempt_index !== undefined) {\n      prevState = lastItem.json;\n    }\n  }\n} catch (e) {\n  prevState = initState;\n}\n\nconst errItem = $input.first().json || {};\nconst errObj = (errItem.error && typeof errItem.error === 'object') ? errItem.error : {};\nconst code = Number(errObj.code || errObj.httpCode || errItem.statusCode || 0) || 0;\nconst status = String(errObj.status || errObj.code || '').toUpperCase();\nconst msg = String(errObj.message || errItem.message || '').toLowerCase();\n\n// Chỉ xoay vòng khi lỗi quá tải / Service unavailable / quota / timeout tạm thời\nconst isRetryable = [429, 500, 502, 503, 504].includes(code)\n  || ['UNAVAILABLE', 'RESOURCE_EXHAUSTED', 'DEADLINE_EXCEEDED', 'ETIMEDOUT', 'ECONNRESET', 'ECONNABORTED'].includes(status)\n  || /service unavailable|high demand|overloaded|unavailable|quota|rate limit|timeout/.test(msg);\n\nconst queueLen = initState.model_queue.length;\nconst attemptsPerCycle = initState.attempts_per_cycle || (queueLen * initState.max_rounds);\nconst attemptIndex = typeof prevState.attempt_index === 'number' ? prevState.attempt_index : 0;\nconst currentModel = initState.model_queue[attemptIndex % queueLen];\nconst currentCycle = Math.floor(attemptIndex / attemptsPerCycle) + 1;\nconst currentRound = Math.floor((attemptIndex % attemptsPerCycle) / queueLen) + 1;\n\nconst nextAttempt = attemptIndex + 1;\nconst shouldRetry = isRetryable;\nconst finishedCycle = isRetryable && (nextAttempt % attemptsPerCycle === 0);\n\nconst nextModel = initState.model_queue[nextAttempt % queueLen];\nconst nextCycle = Math.floor(nextAttempt / attemptsPerCycle) + 1;\nconst nextRound = Math.floor((nextAttempt % attemptsPerCycle) / queueLen) + 1;\n\n// Hết 3 vòng fallback mà vẫn lỗi: thông báo Telegram & chờ 3600s (1 tiếng) rồi chạy lại đến khi thành công\n// Bắt đầu vòng mới trong cùng đợt: chờ 300s (5 phút)\n// Đổi sang model còn lại trong cùng vòng: chờ 60s (1 phút)\nlet waitSeconds = 60;\nif (finishedCycle) {\n  waitSeconds = 3600;\n} else if (nextAttempt % queueLen === 0) {\n  waitSeconds = 300;\n}\n\nconst errorLog = [\n  ...(prevState.error_log || []),\n  {\n    cycle: currentCycle,\n    round: currentRound,\n    model: currentModel,\n    code: code || status || 'UNKNOWN',\n    message: String(errObj.message || errItem.message || '').slice(0, 160),\n    time: new Date().toISOString()\n  }\n].slice(-12);\n\nreturn [{\n  json: {\n    ...initState,\n    attempt_index: nextAttempt,\n    cycle: nextCycle,\n    round: nextRound,\n    current_model: nextModel,\n    wait_seconds: waitSeconds,\n    notify_telegram: finishedCycle,\n    should_retry: shouldRetry,\n    error_log: errorLog,\n    stop_reason: shouldRetry ? null : 'NON_RETRYABLE_ERROR'\n  }\n}];"
       },
       "id": "r1b2c3d4-0003-4000-8000-000000000005",
       "name": "Advance Gemma Retry",
@@ -219,6 +219,53 @@
     },
     {
       "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.notify_telegram }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "r1b2c3d4-0003-4000-8000-000000000009",
+      "name": "IF: Notify After 3 Rounds?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.TELEGRAM_CHAT_ID }}",
+        "text": "={{ ('⏳ [Research Workflow] Đợt ' + ($json.cycle - 1) + ' thất bại cả 3 vòng fallback.\\n• Sẽ tự động thử lại sau 1 tiếng (đợt ' + $json.cycle + ') cho đến khi thành công.\\n• Chi tiết gần nhất: ' + JSON.stringify(($json.error_log || []).slice(-6))).slice(0, 3500) }}",
+        "additionalFields": {}
+      },
+      "id": "r1b2c3d4-0003-4000-8000-000000000010",
+      "name": "Telegram: Notify Retry After 1h",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1280,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
         "amount": "={{ $json.wait_seconds }}",
         "unit": "seconds"
       },
@@ -227,7 +274,7 @@
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
       "position": [
-        800,
+        1280,
         620
       ]
     },
@@ -249,7 +296,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const initState = $('Init Gemma Retry Queue').first().json;\nconst waitNode = $('Wait: Gemma Backoff');\nconst currentState = (waitNode.isExecuted && waitNode.last()?.json?.current_model)\n  ? waitNode.last().json\n  : initState;\n\nconst rawText = $input.first().json?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';\n\nlet cleaned = rawText\n  .replace(/^```json\\s*/i, '')\n  .replace(/^```\\s*/i, '')\n  .replace(/```\\s*$/i, '')\n  .trim();\n\n// Trích xuất JSON array kể cả khi Gemma chèn lời dẫn trước/sau\nif (!cleaned.startsWith('[')) {\n  const arrMatch = cleaned.match(/\\[[\\s\\S]*\\]/);\n  if (arrMatch) cleaned = arrMatch[0];\n}\n\nlet ideas = [];\ntry {\n  ideas = JSON.parse(cleaned);\n  if (!Array.isArray(ideas)) ideas = [ideas];\n} catch (e) {\n  throw new Error(`Gemma trả JSON không hợp lệ: ${e.message} | Preview: ${cleaned.slice(0, 200)}`);\n}\n\nconst now = new Date();\nconst dateTag = now.toISOString().slice(0, 10).replace(/-/g, '');\nconst timeTag = now.toISOString().slice(11, 16).replace(/:/g, '');\nconst usedModel = currentState.current_model || 'gemma-4-31b-it';\n\nreturn ideas.slice(0, 5).map((item, idx) => ({\n  json: {\n    task_id: `RES_${dateTag}_${timeTag}_${String(idx + 1).padStart(2, '0')}`,\n    topic: item.topic || 'Chưa có tiêu đề',\n    notes: [item.notes || '', item.affiliate_suggestion ? `Gợi ý affiliate: ${item.affiliate_suggestion}` : ''].filter(Boolean).join(' | '),\n    affiliate_url: '',\n    status: 'WAITING_APPROVAL',\n    score: '',\n    topic_tag: '',\n    main_post: '',\n    affiliate_reply: '',\n    used_model: `research:rss-hn+verge | summary:${usedModel}`,\n    note: 'Chờ duyệt qua Telegram',\n    updated_at: now.toISOString()\n  }\n}));"
+        "jsCode": "const initState = $('Init Gemma Retry Queue').first().json;\nlet currentState = initState;\ntry {\n  const waitNode = $('Wait: Gemma Backoff');\n  if (waitNode.isExecuted) {\n    const lastItem = waitNode.last();\n    if (lastItem?.json?.current_model) {\n      currentState = lastItem.json;\n    }\n  }\n} catch (e) {\n  currentState = initState;\n}\n\nconst payload = $input.first().json || {};\nconst parts = payload?.candidates?.[0]?.content?.parts || [];\n\n// Gemma 4 là thinking model: parts[0] thường có thought=true (vd: \"Threads content creator (Vietnam).\")\n// Lọc bỏ toàn bộ part thought=true và ưu tiên text từ các part kết quả\nconst nonThoughtTexts = parts\n  .filter(p => p && typeof p === 'object' && !p.thought && typeof p.text === 'string' && p.text.trim())\n  .map(p => p.text.trim());\n\nconst candidateTexts = nonThoughtTexts.length > 0\n  ? [...nonThoughtTexts].reverse()\n  : parts.filter(p => p && typeof p.text === 'string' && p.text.trim()).map(p => p.text.trim()).reverse();\n\nfunction stripTrailingCommas(str) {\n  return str.replace(/,\\s*([}\\]])/g, '$1');\n}\n\nfunction tryParseJson(raw) {\n  const attempts = [raw, stripTrailingCommas(raw)];\n  for (const s of attempts) {\n    try {\n      return { ok: true, value: JSON.parse(s) };\n    } catch (_) {}\n  }\n  return { ok: false, value: null };\n}\n\nfunction extractBalancedBlocks(text, openChar, closeChar) {\n  const blocks = [];\n  for (let i = 0; i < text.length; i++) {\n    if (text[i] !== openChar) continue;\n    let depth = 0;\n    let inString = false;\n    let escape = false;\n    for (let j = i; j < text.length; j++) {\n      const ch = text[j];\n      if (inString) {\n        if (escape) escape = false;\n        else if (ch === '\\\\') escape = true;\n        else if (ch === '\"') inString = false;\n      } else {\n        if (ch === '\"') inString = true;\n        else if (ch === openChar) depth++;\n        else if (ch === closeChar) {\n          depth--;\n          if (depth === 0) {\n            blocks.push(text.slice(i, j + 1));\n            break;\n          }\n        }\n      }\n    }\n  }\n  return blocks;\n}\n\nfunction parseGemmaJson(text) {\n  const sources = [];\n  // Ưu tiên các block nằm trong markdown code fence ```json ... ```\n  const fenceRegex = /```(?:json)?\\s*([\\s\\S]*?)```/gi;\n  let m;\n  while ((m = fenceRegex.exec(text)) !== null) {\n    if (m[1]?.trim()) sources.push(m[1].trim());\n  }\n  sources.push(text.trim());\n\n  for (const src of sources) {\n    const direct = tryParseJson(src);\n    if (direct.ok) return direct.value;\n\n    // Trích xuất từng JSON array/object cân bằng ngoặc (tránh bị phá bởi chữ dẫn hoặc dấu [] trong text)\n    for (const block of extractBalancedBlocks(src, '[', ']')) {\n      const res = tryParseJson(block);\n      if (res.ok && Array.isArray(res.value)) return res.value;\n    }\n    for (const block of extractBalancedBlocks(src, '{', '}')) {\n      const res = tryParseJson(block);\n      if (res.ok && res.value && typeof res.value === 'object') return [res.value];\n    }\n  }\n  return null;\n}\n\nlet ideas = null;\nfor (const txt of candidateTexts) {\n  const parsed = parseGemmaJson(txt);\n  if (parsed !== null) {\n    ideas = Array.isArray(parsed) ? parsed : [parsed];\n    break;\n  }\n}\n\nif (!Array.isArray(ideas) || ideas.length === 0) {\n  const preview = (candidateTexts[0] || '').slice(0, 250);\n  throw new Error(\n    `Gemma trả JSON không hợp lệ | parts=${parts.length} | non_thought=${nonThoughtTexts.length} | Preview: ${preview}`\n  );\n}\n\nconst now = new Date();\nconst dateTag = now.toISOString().slice(0, 10).replace(/-/g, '');\nconst timeTag = now.toISOString().slice(11, 16).replace(/:/g, '');\nconst usedModel = currentState.current_model || 'gemma-4-31b-it';\n\nconst output = ideas\n  .filter(item => item && typeof item === 'object')\n  .slice(0, 5)\n  .map((item, idx) => ({\n    json: {\n      task_id: `RES_${dateTag}_${timeTag}_${String(idx + 1).padStart(2, '0')}`,\n      topic: item.topic || 'Chưa có tiêu đề',\n      notes: [\n        String(item.notes || '').trim(),\n        item.affiliate_suggestion ? `Gợi ý affiliate: ${String(item.affiliate_suggestion).trim()}` : ''\n      ].filter(Boolean).join(' | '),\n      affiliate_url: '',\n      status: 'WAITING_APPROVAL',\n      score: '',\n      topic_tag: '',\n      main_post: '',\n      affiliate_reply: '',\n      used_model: `research:rss-hn+verge | summary:${usedModel}`,\n      note: 'Chờ duyệt qua Telegram',\n      updated_at: now.toISOString()\n    }\n  }));\n\nif (output.length === 0) {\n  throw new Error(`Gemma trả về mảng không có object hợp lệ | Preview: ${(candidateTexts[0] || '').slice(0, 250)}`);\n}\n\nreturn output;"
       },
       "id": "r1b2c3d4-0004-4000-8000-000000000004",
       "name": "Parse & Expand Ideas",
@@ -469,7 +516,7 @@
       "main": [
         [
           {
-            "node": "Wait: Gemma Backoff",
+            "node": "IF: Notify After 3 Rounds?",
             "type": "main",
             "index": 0
           }
@@ -477,6 +524,29 @@
         [
           {
             "node": "Telegram: Alert Research Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Notify After 3 Rounds?": {
+      "main": [
+        [
+          {
+            "node": "Telegram: Notify Retry After 1h",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Wait: Gemma Backoff",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait: Gemma Backoff",
             "type": "main",
             "index": 0
           }
